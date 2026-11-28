@@ -1,0 +1,12 @@
+{
+  "name": "payathon-agent-meter",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Zero-dependency Machine Pay (per-token metering) & Agent Pay (budget policy + idempotent signed receipt) reference server",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js"
+  }
+}
