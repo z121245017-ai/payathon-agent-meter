@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent &amp; Machine Pay 按量计量与预算门控沙盒</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569; --line: #cbd5e1; --brand: #0f766e; --warn: #b45309; --bad: #b91c1c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 40px; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 20px; }
+    .tag { font-family: ui-monospace, monospace; font-size: 12px; padding: 4px 8px; border: 1px solid var(--brand); color: var(--brand); background: #f0fdfa; border-radius: 4px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+    h2 { margin: 0 0 10px; font-size: 15px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+    input, select { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    button { padding: 7px 12px; border: 1px solid var(--ink); background: #fff; color: var(--ink); border-radius: 6px; font-size: 13px; cursor: pointer; }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.danger { border-color: var(--bad); color: var(--bad); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    pre { margin: 10px 0 0; background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 6px; font-size: 12px; overflow: auto; }
+    .kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+    .kpi > div { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+    .kpi strong { display: block; font-size: 16px; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>Agent &amp; Machine Pay 按量计量与预算门控沙盒</h1>
+        <div style="font-size:13px;color:var(--muted)">整数分按量计费 · 单次/日预算策略 · HTTP 402 挑战 · WebCrypto HMAC-SHA256 幂等验签</div>
+      </div>
+      <span class="tag">PAYATHON 2026 · Machine Pay &amp; Agent Pay</span>
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Machine Pay 按量计费与智能体预算策略</h2>
+        <label>调用工具（每千 Token 阶梯定价）</label>
+        <select id="tool">
+          <option value="doc.verify">引文防幻觉核验 doc.verify（基础 ¥0.10 · 入 ¥0.02/1k · 出 ¥0.06/1k）</option>
+          <option value="bill.split">多方账单分摊核算 bill.split（基础 ¥0.05 · 入 ¥0.01/1k · 出 ¥0.03/1k）</option>
+          <option value="contract.scan">合约权限静态扫描 contract.scan（基础 ¥0.30 · 入 ¥0.05/1k · 出 ¥0.15/1k）</option>
+        </select>
+        <div class="row">
+          <div><label>输入 Token</label><input id="inTok" type="number" value="2500" min="0" /></div>
+          <div><label>输出 Token</label><input id="outTok" type="number" value="1200" min="0" /></div>
+        </div>
+        <div class="row">
+          <div><label>单次上限（分）</label><input id="perCap" type="number" value="100" min="1" /></div>
+          <div><label>当日累计上限（分）</label><input id="dailyCap" type="number" value="250" min="1" /></div>
+        </div>
+        <label>超额需人工确认阈值（分，高于此值阻断自动放行）</label>
+        <input id="humanCap" type="number" value="40" min="1" />
+        <div class="actions">
+          <button class="primary" id="btnChallenge">1. 发起按量报价与 402 支付挑战</button>
+          <button id="btnReset">重置本地账本</button>
+        </div>
+        <pre id="challengeOut">点击「发起按量报价与 402 支付挑战」生成待签名凭证...</pre>
+      </section>
+
+      <section class="card">
+        <h2>2. Agent Pay 幂等验签与防重放结算台</h2>
+        <div class="kpi">
+          <div><span>今日已消耗</span><strong id="kSpent">0 分</strong></div>
+          <div><span>已结算笔数</span><strong id="kCount">0</strong></div>
+          <div><span>拦截重放/超限</span><strong id="kBlocked">0</strong></div>
+        </div>
+        <label>当前待签 Challenge ID</label>
+        <input id="chgId" readonly placeholder="请先在左侧发起 402 挑战" />
+        <label>幂等键 Idempotency-Key</label>
+        <input id="idemKey" value="idem-demo-001" />
+        <label><input type="checkbox" id="humanApproved" style="width:auto" /> 本笔已获得人工二次授权（超过人工阈值时须勾选）</label>
+        <div class="actions">
+          <button class="primary" id="btnSettle" disabled>2. 签名并核验放行</button>
+          <button class="danger" id="btnReplay" disabled>测试同 Key 重放拦截 (409)</button>
+          <button class="danger" id="btnBadSig" disabled>测试伪造签名拦截 (403)</button>
+        </div>
+        <pre id="settleOut">等待 402 挑战凭证...</pre>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const TOOLS = {
+      "doc.verify": { baseFen: 10, per1kIn: 2, per1kOut: 6 },
+      "bill.split": { baseFen: 5, per1kIn: 1, per1kOut: 3 },
+      "contract.scan": { baseFen: 30, per1kIn: 5, per1kOut: 15 },
+    };
+    const state = { spentFen: 0, settledCount: 0, blockedCount: 0, settledKeys: new Set(), lastChg: null, secret: "browser-sandbox-demo-secret-key" };
+
+    async function hmacHex(secret, msg) {
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const sig = await crypto.subtle.sign("HMAC", key, enc.encode(msg));
+      return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function updateKpi() {
+      document.getElementById("kSpent").textContent = state.spentFen + " 分";
+      document.getElementById("kCount").textContent = String(state.settledCount);
+      document.getElementById("kBlocked").textContent = String(state.blockedCount);
+    }
+
+    document.getElementById("btnChallenge").onclick = () => {
+      const tool = document.getElementById("tool").value;
+      const spec = TOOLS[tool];
+      const inTok = Math.max(0, Math.floor(Number(document.getElementById("inTok").value) || 0));
+      const outTok = Math.max(0, Math.floor(Number(document.getElementById("outTok").value) || 0));
+      const perCap = Number(document.getElementById("perCap").value) || 100;
+      const dailyCap = Number(document.getElementById("dailyCap").value) || 250;
+      const humanCap = Number(document.getElementById("humanCap").value) || 40;
+      const amountFen = spec.baseFen + Math.ceil((inTok / 1000) * spec.per1kIn) + Math.ceil((outTok / 1000) * spec.per1kOut);
+
+      let policyCode = "OK";
+      let allowed = true;
+      if (amountFen > perCap) { allowed = false; policyCode = "EXCEEDS_PER_CALL_CAP"; }
+      else if (state.spentFen + amountFen > dailyCap) { allowed = false; policyCode = "EXCEEDS_DAILY_CAP"; }
+      else if (amountFen > humanCap) { policyCode = "NEEDS_HUMAN_APPROVAL"; }
+
+      const chg = {
+        status: 402,
+        challengeId: "chg_" + Math.random().toString(16).slice(2, 10),
+        tool,
+        amountFen,
+        yuan: (amountFen / 100).toFixed(2),
+        policy: { allowed, code: policyCode, spentBefore: state.spentFen },
+      };
+      state.lastChg = chg;
+      document.getElementById("chgId").value = chg.challengeId;
+      document.getElementById("idemKey").value = "idem-" + chg.challengeId.slice(4);
+      document.getElementById("challengeOut").textContent = JSON.stringify(chg, null, 2);
+      document.getElementById("btnSettle").disabled = false;
+      document.getElementById("btnReplay").disabled = false;
+      document.getElementById("btnBadSig").disabled = false;
+    };
+
+    async function trySettle({ forceBadSig = false } = {}) {
+      const chg = state.lastChg;
+      if (!chg) return;
+      const idemKey = document.getElementById("idemKey").value.trim();
+      const humanApproved = document.getElementById("humanApproved").checked;
+
+      if (state.settledKeys.has(idemKey)) {
+        state.blockedCount++;
+        updateKpi();
+        document.getElementById("settleOut").textContent = JSON.stringify({ ok: false, status: 409, code: "REPLAYED_IDEMPOTENCY_KEY", idemKey }, null, 2);
+        return;
+      }
+      if (!chg.policy.allowed) {
+        state.blockedCount++;
+        updateKpi();
+        document.getElementById("settleOut").textContent = JSON.stringify({ ok: false, status: 403, code: chg.policy.code }, null, 2);
+        return;
+      }
+      if (chg.policy.code === "NEEDS_HUMAN_APPROVAL" && !humanApproved) {
+        state.blockedCount++;
+        updateKpi();
+        document.getElementById("settleOut").textContent = JSON.stringify({ ok: false, status: 402, code: "HUMAN_APPROVAL_REQUIRED", hint: "请勾选人工二次授权后重试" }, null, 2);
+        return;
+      }
+      const canonical = `${chg.challengeId}|agent-demo|${chg.tool}|${chg.amountFen}|${idemKey}`;
+      const sig = forceBadSig ? "0".repeat(64) : await hmacHex(state.secret, canonical);
+      const expected = await hmacHex(state.secret, canonical);
+      if (sig !== expected) {
+        state.blockedCount++;
+        updateKpi();
+        document.getElementById("settleOut").textContent = JSON.stringify({ ok: false, status: 403, code: "INVALID_PAYMENT_SIGNATURE" }, null, 2);
+        return;
+      }
+      state.spentFen += chg.amountFen;
+      state.settledCount++;
+      state.settledKeys.add(idemKey);
+      updateKpi();
+      document.getElementById("settleOut").textContent = JSON.stringify({
+        ok: true,
+        status: 200,
+        receiptId: "rcpt_" + chg.challengeId.slice(4),
+        amountFen: chg.amountFen,
+        signaturePrefix: sig.slice(0, 16) + "...",
+      }, null, 2);
+    }
+
+    document.getElementById("btnSettle").onclick = () => trySettle();
+    document.getElementById("btnReplay").onclick = () => trySettle();
+    document.getElementById("btnBadSig").onclick = () => trySettle({ forceBadSig: true });
+    document.getElementById("btnReset").onclick = () => {
+      state.spentFen = 0; state.settledCount = 0; state.blockedCount = 0; state.settledKeys.clear(); state.lastChg = null;
+      updateKpi();
+      document.getElementById("chgId").value = "";
+      document.getElementById("challengeOut").textContent = "已重置本地账本。";
+      document.getElementById("settleOut").textContent = "等待 402 挑战凭证...";
+    };
+  </script>
+</body>
+</html>
