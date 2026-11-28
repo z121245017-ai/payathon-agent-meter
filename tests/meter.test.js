@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AgentPayLedger, evaluatePolicy, quoteUsage, signReceiptPayload } from "../src/meter.js";
+import { build402MachinePayChallenge, parsePaymentProofHeader } from "../src/machine_pay_protocol.js";
 import { createAppServer } from "../src/server.js";
 
 test("integer-fen token metering computes exact charge without float drift", () => {
@@ -113,4 +114,27 @@ test("HTTP server issues 402 challenge and executes verified settlement end-to-e
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("Machine Pay 402 challenge builder and Payment-Proof parser handle JSON and KV formats", () => {
+  const res402 = build402MachinePayChallenge({
+    outTradeNo: "MP-20261128-001",
+    tool: "contract.scan",
+    inputTokens: 2000,
+    outputTokens: 1000,
+  });
+  assert.equal(res402.status, 402);
+  assert.equal(res402.body.total_amount_fen, 55); // 30 + 10 + 15
+  assert.equal(res402.body.total_amount_yuan, "0.55");
+  assert.match(res402.headers["WWW-Authenticate"], /out_trade_no="MP-20261128-001"/);
+
+  assert.deepEqual(
+    parsePaymentProofHeader('{"out_trade_no":"MP-1","trade_no":"2026112822001"}'),
+    { valid: true, outTradeNo: "MP-1", tradeNo: "2026112822001" },
+  );
+  assert.deepEqual(
+    parsePaymentProofHeader("out_trade_no=MP-2; trade_no=2026112822002"),
+    { valid: true, outTradeNo: "MP-2", tradeNo: "2026112822002" },
+  );
+  assert.equal(parsePaymentProofHeader("").valid, false);
 });
