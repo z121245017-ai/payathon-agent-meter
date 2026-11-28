@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { build402MachinePayChallenge, parsePaymentProofHeader } from "./machine_pay_protocol.js";
 import { AgentPayLedger, DEFAULT_TOOLS, quoteUsage, signReceiptPayload } from "./meter.js";
 
 const DEFAULT_POLICY = {
@@ -37,17 +38,42 @@ export function createAppServer({ signingSecret } = {}) {
           tool: String(body.tool || "doc.verify"),
           inputTokens: Number(body.inputTokens ?? 0),
           outputTokens: Number(body.outputTokens ?? 0),
+          amountFenOverride: body.amountFenOverride !== undefined ? Number(body.amountFenOverride) : undefined,
         });
-        return sendJson(res, 402, { ok: false, paymentRequired: true, challenge });
+        const responsePayload = { ok: false, paymentRequired: true, challenge };
+        if (body.outTradeNo) {
+          responsePayload.machinePay = build402MachinePayChallenge({
+            outTradeNo: String(body.outTradeNo),
+            tool: challenge.tool,
+            inputTokens: Number(body.inputTokens ?? 0),
+            outputTokens: Number(body.outputTokens ?? 0),
+            payActionUrl: String(body.payActionUrl || ""),
+          });
+        }
+        return sendJson(res, 402, responsePayload);
       }
       if (req.method === "POST" && url.pathname === "/api/execute") {
+        const rawProofHeader = req.headers["payment-proof"];
+        let verifiedProof = null;
+        if (rawProofHeader !== undefined) {
+          const parsedProof = parsePaymentProofHeader(
+            Array.isArray(rawProofHeader) ? rawProofHeader[0] : rawProofHeader,
+          );
+          if (!parsedProof.valid) {
+            return sendJson(res, 400, { ok: false, status: 400, code: parsedProof.reason });
+          }
+          verifiedProof = { outTradeNo: parsedProof.outTradeNo, tradeNo: parsedProof.tradeNo };
+        }
         const out = ledger.verifyAndSettle({
           challengeId: body.challengeId,
           agentId: String(body.agentId || "agent-default"),
-          idempotencyKey: body.idempotencyKey,
+          idempotencyKey: body.idempotencyKey || (verifiedProof ? verifiedProof.tradeNo : undefined),
           signature: body.signature,
           humanApproved: Boolean(body.humanApproved),
         });
+        if (out.ok && verifiedProof) {
+          out.receipt.paymentProof = verifiedProof;
+        }
         return sendJson(res, out.status, out);
       }
       return sendJson(res, 404, { ok: false, code: "NOT_FOUND" });

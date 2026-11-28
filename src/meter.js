@@ -85,12 +85,14 @@ export class AgentPayLedger {
     this.events = [];
   }
 
-  createChallenge({ agentId, tool, inputTokens, outputTokens }) {
+  createChallenge({ agentId, tool, inputTokens, outputTokens, amountFenOverride }) {
     const quote = quoteUsage({ tool, inputTokens, outputTokens });
+    const effectiveFen =
+      Number.isInteger(amountFenOverride) && amountFenOverride > 0 ? amountFenOverride : quote.totalFen;
     const spent = this.spentByAgent.get(agentId) ?? 0;
     const verdict = evaluatePolicy(this.policy, {
       spentTodayFen: spent,
-      chargeFen: quote.totalFen,
+      chargeFen: effectiveFen,
       tool,
     });
     const challengeId = `chg_${crypto.randomBytes(8).toString("hex")}`;
@@ -98,7 +100,7 @@ export class AgentPayLedger {
       challengeId,
       agentId,
       tool,
-      amountFen: quote.totalFen,
+      amountFen: effectiveFen,
       quote,
       policyVerdict: verdict,
       createdAt: Date.now(),
